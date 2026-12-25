@@ -6,21 +6,44 @@
 
 This program replace [yesod-form](https://www.stackage.org/package/yesod-form) to Bootstrap v4.
 
-# Problem
+# Checkboxes and radios
 
-This program is not work for `boolField` and `checkBoxField`.
+Bootstrap v4 checkbox and radio layout is different from other inputs.
+[Forms · Bootstrap](https://getbootstrap.com/docs/4.6/components/forms/#checkboxes-and-radios)
 
-Because Bootstrap v4.1 checkbox layout different other.
-[Forms · Bootstrap](https://getbootstrap.com/docs/4.1/components/forms/#checkboxes-and-radios)
+The fields of yesod-form do not render that layout,
+and `renderBootstrap4` can not know which field is a checkbox.
+So you have to opt in.
 
-# Workaround
+## Fields which have multiple inputs
 
-use Monadic form.
-and
+Replace the fields of yesod-form with the fields of this package.
+They wrap each input in `.form-check`.
+
+| yesod-form            | yesod-form-bootstrap4           |
+| --------------------- | ------------------------------- |
+| `boolField`           | `boolFieldBootstrap4`           |
+| `checkboxesField`     | `checkboxesFieldBootstrap4`     |
+| `checkboxesFieldList` | `checkboxesFieldListBootstrap4` |
+| `radioField`          | `radioFieldBootstrap4`          |
+| `radioFieldList`      | `radioFieldListBootstrap4`      |
 
 ~~~hs
-fooFieldSettings :: FieldSettings master
-fooFieldSettings = (bfs ("public" :: Text))
-  { fsAttrs = [("class", "form-check-input")]
-  }
+areq boolFieldBootstrap4 (bfsCheck ("Public" :: Text)) Nothing
 ~~~
+
+These fields put the `form-check-input` class on their inputs and drop `form-control`,
+so both `bfsCheck` and `bfs` work.
+
+## Single checkbox
+
+`checkBoxField` is a single input, and its label has to follow the input.
+Tell the renderer which field is a single checkbox with `renderBootstrap4With`.
+
+~~~hs
+renderBootstrap4With ((== "agree") . fvId) BootstrapBasicForm $
+  areq checkBoxField (bfsCheck ("I agree" :: Text)) { fsId = Just "agree" } Nothing
+~~~
+
+`renderBootstrap4` keeps the old heuristic for backward compatibility.
+It treats a field as a single checkbox when its label contains `radio` or `checkbox`.
