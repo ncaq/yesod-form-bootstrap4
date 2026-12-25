@@ -245,6 +245,10 @@ data BootstrapFormLayout = BootstrapBasicForm | BootstrapInlineForm |
 -- Fields whose label contains @radio@ or @checkbox@ are rendered as a single check input.
 -- This heuristic is kept for backward compatibility.
 -- Use 'renderBootstrap4With' to choose the fields explicitly.
+--
+-- The heuristic also matches fields which have multiple inputs, like 'boolFieldBootstrap4',
+-- and they are broken when they are rendered as a single check input.
+-- Use 'renderBootstrap4With' if the label of such a field contains @radio@ or @checkbox@.
 renderBootstrap4 :: Monad m => BootstrapFormLayout -> FormRender m a
 renderBootstrap4 = renderBootstrap4With inputTypeBoolOrCheckBox
 

@@ -47,3 +47,5 @@ renderBootstrap4With ((== "agree") . fvId) BootstrapBasicForm $
 
 `renderBootstrap4` keeps the old heuristic for backward compatibility.
 It treats a field as a single checkbox when its label contains `radio` or `checkbox`.
+The fields which have multiple inputs are broken when they are treated as a single checkbox,
+so use `renderBootstrap4With` if the label of such a field contains these words.
