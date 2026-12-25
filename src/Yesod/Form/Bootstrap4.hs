@@ -11,10 +11,17 @@
 
 module Yesod.Form.Bootstrap4
   ( renderBootstrap4
+  , renderBootstrap4With
   , BootstrapFormLayout(..)
   , BootstrapGridOptions(..)
   , bfs
   , bfsFile
+  , bfsCheck
+  , boolFieldBootstrap4
+  , checkboxesFieldBootstrap4
+  , checkboxesFieldListBootstrap4
+  , radioFieldBootstrap4
+  , radioFieldListBootstrap4
   , withPlaceholder
   , withAutofocus
   , withLargeInput
@@ -25,8 +32,11 @@ module Yesod.Form.Bootstrap4
   ) where
 
 import           Control.Arrow                 (second)
+import           Data.List                     (find, partition)
+import           Data.Maybe                    (isJust)
 import           Data.String                   (IsString (..))
 import           Data.Text                     (Text)
+import qualified Data.Text                     as T
 import qualified Data.Text.Lazy                as TL
 import           Text.Blaze.Html.Renderer.Text
 import           Yesod.Core
@@ -39,6 +49,139 @@ bfs msg
 bfsFile :: RenderMessage site msg => msg -> FieldSettings site
 bfsFile msg
   = FieldSettings (SomeMessage msg) Nothing Nothing Nothing [("class", "form-control-file")]
+
+-- | 'FieldSettings' for checkboxes and radio buttons.
+-- Unlike 'bfs', this adds the @form-check-input@ CSS class instead of @form-control@.
+bfsCheck :: RenderMessage site msg => msg -> FieldSettings site
+bfsCheck msg
+  = FieldSettings (SomeMessage msg) Nothing Nothing Nothing [("class", "form-check-input")]
+
+-- | 'boolField' rendered using Bootstrap v4 conventions.
+-- Each radio button is wrapped in @.form-check@.
+-- Parsing is the same as 'boolField'.
+boolFieldBootstrap4 :: (Monad m, RenderMessage (HandlerSite m) FormMessage) => Field m Bool
+boolFieldBootstrap4 = boolField
+  { fieldView = \theId name attrs val isReq ->
+      let radio = checkOption "radio" theId name attrs isReq
+          -- 値が無い時やパースに失敗した時は未選択として扱います。
+          selected = either (const Nothing) Just val
+          noneLabel = [whamlet|_{MsgSelectNone}|]
+          yesLabel = [whamlet|_{MsgBoolYes}|]
+          noLabel = [whamlet|_{MsgBoolNo}|]
+      in [whamlet|
+<div ##{theId}>
+  $if not isReq
+    ^{radio "none" (selected == Nothing) noneLabel}
+  ^{radio "yes" (selected == Just True) yesLabel}
+  ^{radio "no" (selected == Just False) noLabel}
+|]
+  }
+
+-- | 'checkboxesFieldList' rendered using Bootstrap v4 conventions.
+checkboxesFieldListBootstrap4 :: (Eq a, RenderMessage site msg)
+  => [(msg, a)] -> Field (HandlerFor site) [a]
+checkboxesFieldListBootstrap4 = checkboxesFieldBootstrap4 . optionsPairs
+
+-- | 'checkboxesField' rendered using Bootstrap v4 conventions.
+-- Each checkbox is wrapped in @.form-check@.
+-- Unlike 'checkboxesField', this accepts grouped options too.
+checkboxesFieldBootstrap4 :: Eq a
+  => HandlerFor site (OptionList a) -> Field (HandlerFor site) [a]
+checkboxesFieldBootstrap4 ioptlist = (multiSelectField (flattenOptions <$> ioptlist))
+  { fieldView = \theId name attrs val _isReq -> do
+      optlist <- handlerToWidget ioptlist
+      let isSelected opt = either (const False) (optionInternalValue opt `elem`) val
+          -- 1つ以上の選択を要求するフィールドでも個々の選択肢は任意なので、requiredは付けません。
+          checkbox opt = checkOption "checkbox" theId name attrs False
+            (optionExternalValue opt) (isSelected opt) (toWidget (toHtml (optionDisplay opt)))
+      [whamlet|
+<div ##{theId}>
+  ^{optionGroupsWidget checkbox optlist}
+|]
+  }
+
+-- | 'radioFieldList' rendered using Bootstrap v4 conventions.
+radioFieldListBootstrap4 :: (Eq a, RenderMessage site FormMessage, RenderMessage site msg)
+  => [(msg, a)] -> Field (HandlerFor site) a
+radioFieldListBootstrap4 = radioFieldBootstrap4 . optionsPairs
+
+-- | 'radioField' rendered using Bootstrap v4 conventions.
+-- Each radio button is wrapped in @.form-check@.
+-- Parsing is the same as 'radioField'.
+radioFieldBootstrap4 :: (Eq a, RenderMessage site FormMessage)
+  => HandlerFor site (OptionList a) -> Field (HandlerFor site) a
+radioFieldBootstrap4 ioptlist = (selectField ioptlist)
+  { fieldView = \theId name attrs val isReq -> do
+      optlist <- handlerToWidget ioptlist
+      let opts = concatMap snd (optionGroups optlist)
+          -- パースに失敗した時は送信された値がそのまま入っています。
+          selected = case val of
+            Left raw -> Just raw
+            Right x  -> optionExternalValue <$> find ((== x) . optionInternalValue) opts
+          radio = checkOption "radio" theId name attrs isReq
+          radioOption opt = radio
+            (optionExternalValue opt) (selected == Just (optionExternalValue opt)) (toWidget (toHtml (optionDisplay opt)))
+          noneSelected = selected `notElem` map (Just . optionExternalValue) opts
+          noneLabel = [whamlet|_{MsgSelectNone}|]
+      [whamlet|
+<div ##{theId}>
+  $if not isReq
+    ^{radio "none" noneSelected noneLabel}
+  ^{optionGroupsWidget radioOption optlist}
+|]
+  }
+
+-- | グループの有無によらず選択肢を見出しとの組として取り出します。
+-- `olOptions`はグループ化された`OptionList`に対しては部分関数なので使いません。
+optionGroups :: OptionList a -> [(Maybe Text, [Option a])]
+optionGroups (OptionList opts _)          = [(Nothing, opts)]
+optionGroups (OptionListGrouped groups _) = [(Just groupLabel, opts) | (groupLabel, opts) <- groups]
+
+-- | グループ化を解いた`OptionList`にします。
+-- `multiSelectField`のパースはグループ化された`OptionList`を扱えないため、渡す前にこれを通します。
+flattenOptions :: OptionList a -> OptionList a
+flattenOptions (OptionListGrouped groups readExternal) = OptionList (concatMap snd groups) readExternal
+flattenOptions optlist                                 = optlist
+
+-- | 選択肢を並べます。グループ化されている場合はグループごとに`fieldset`で囲みます。
+optionGroupsWidget :: (Option a -> WidgetFor site ()) -> OptionList a -> WidgetFor site ()
+optionGroupsWidget optionWidget optlist = [whamlet|
+$forall (mGroupLabel, opts) <- optionGroups optlist
+  $maybe groupLabel <- mGroupLabel
+    <fieldset>
+      <legend .col-form-label>#{groupLabel}
+      $forall opt <- opts
+        ^{optionWidget opt}
+  $nothing
+    $forall opt <- opts
+      ^{optionWidget opt}
+|]
+
+-- | Bootstrap v4の`.form-check`の形でチェックボックスやラジオボタンを1つ描画します。
+checkOption
+  :: Text -- ^ `input`の`type`
+  -> Text -- ^ フィールドのid
+  -> Text -- ^ フィールドのname
+  -> [(Text, Text)] -- ^ フィールドに渡された属性
+  -> Bool -- ^ `required`を付けるか
+  -> Text -- ^ 選択肢の値
+  -> Bool -- ^ 選択されているか
+  -> WidgetFor site () -- ^ 選択肢のラベル
+  -> WidgetFor site ()
+checkOption inputType theId name attrs isReq value isChecked label = [whamlet|
+<div .form-check>
+  <input id=#{theId}-#{value} type=#{inputType} name=#{name} value=#{value} :isChecked:checked :isReq:required *{checkInputAttrs attrs}>
+  <label .form-check-label for=#{theId}-#{value}>^{label}
+|]
+
+-- | 属性をチェックボックスやラジオボタン向けに正規化します。
+-- `class`を1つにまとめて`form-check-input`を付け、
+-- `bfs`などが付けるテキスト入力向けの`form-control`系のクラスは見た目を崩すので取り除きます。
+checkInputAttrs :: [(Text, Text)] -> [(Text, Text)]
+checkInputAttrs attrs = ("class", T.unwords ("form-check-input" : classes)) : otherAttrs
+  where (classAttrs, otherAttrs) = partition ((== "class") . fst) attrs
+        classes = concatMap (filter keep . T.words . snd) classAttrs
+        keep c = c /= "form-check-input" && not ("form-control" `T.isPrefixOf` c)
 
 withPlaceholder :: Text -> FieldSettings site -> FieldSettings site
 withPlaceholder placeholder fs = fs { fsAttrs = newAttrs }
@@ -98,26 +241,47 @@ data BootstrapFormLayout = BootstrapBasicForm | BootstrapInlineForm |
   deriving (Eq, Ord, Show, Read)
 
 -- | Render the given form using Bootstrap v4 conventions.
+--
+-- Fields whose label contains @radio@ or @checkbox@ are rendered as a single check input.
+-- This heuristic is kept for backward compatibility.
+-- Use 'renderBootstrap4With' to choose the fields explicitly.
+--
+-- The heuristic also matches fields which have multiple inputs, like 'boolFieldBootstrap4',
+-- and they are broken when they are rendered as a single check input.
+-- Use 'renderBootstrap4With' if the label of such a field contains @radio@ or @checkbox@.
 renderBootstrap4 :: Monad m => BootstrapFormLayout -> FormRender m a
-renderBootstrap4 formLayout aform fragment = do
+renderBootstrap4 = renderBootstrap4With inputTypeBoolOrCheckBox
+
+-- | Render the given form using Bootstrap v4 conventions.
+-- The fields the predicate accepts are rendered as a single check input:
+-- the input comes first and its label follows, both wrapped in @.form-check@.
+-- Use this for 'checkBoxField' with 'bfsCheck'.
+--
+-- > renderBootstrap4With ((== "agree") . fvId) BootstrapBasicForm $
+-- >   areq checkBoxField (bfsCheck ("I agree" :: Text)) { fsId = Just "agree" } Nothing
+--
+-- Fields which have multiple inputs, like 'boolFieldBootstrap4', must not be accepted by the predicate,
+-- because they wrap each input in @.form-check@ by themselves.
+renderBootstrap4With :: Monad m
+  => (FieldView (HandlerSite m) -> Bool) -> BootstrapFormLayout -> FormRender m a
+renderBootstrap4With isCheckInput formLayout aform fragment = do
   (res, views') <- aFormToForm aform
   let views = views' []
       widget = [whamlet|
 #{fragment}
 $forall view <- views
-  $if inputTypeBoolOrCheckBox view
+  $if isCheckInput view
     ^{renderCheckInput view}
   $else
     ^{renderGroupInput view formLayout}
 |]
   return (res, widget)
 
--- FIXME: `.form-check-input`を`input`につける方法がわからない
 renderCheckInput :: FieldView site -> WidgetFor site ()
 renderCheckInput view = [whamlet|
-<div .form-check (fvErrors view):.is-invalid>
+<div .form-check :isJust (fvErrors view):.is-invalid>
   ^{fvInput view}
-  <label .form-check-label for=#{fvId view}>
+  <label .form-check-label for=#{fvId view}>#{fvLabel view}
   ^{helpWidget view}
 |]
 

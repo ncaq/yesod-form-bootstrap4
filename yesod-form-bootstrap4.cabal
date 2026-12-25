@@ -4,7 +4,7 @@ cabal-version: 1.12
 --
 -- see: https://github.com/sol/hpack
 --
--- hash: f873b411adb4a24daf45ff2b104e18ebccdcc90ea440cf69c4a7f43c385a14bb
+-- hash: adfa2b5a93d98ba2b64d8bd50aa4c2b62f250a31782adc104ee74d066d5e6d20
 
 name:           yesod-form-bootstrap4
 version:        3.0.1.1
@@ -33,7 +33,7 @@ library
     , shakespeare
     , text
     , yesod-core
-    , yesod-form
+    , yesod-form >=1.7.0
   exposed-modules:
       Yesod.Form.Bootstrap4
   other-modules:

@@ -15,7 +15,7 @@ dependencies:
   - shakespeare
   - text
   - yesod-core
-  - yesod-form
+  - yesod-form >= 1.7.0
 
 ghc-options:
   - -Wall
