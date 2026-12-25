@@ -1,17 +1,25 @@
 {-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE NamedFieldPuns    #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms   #-}
 {-# LANGUAGE QuasiQuotes       #-}
 {-# LANGUAGE TypeFamilies      #-}
 {-# LANGUAGE TypeOperators     #-}
-{-# OPTIONS_GHC -Wno-partial-fields #-}
 
 -- | this program based on Yesod.Form.Bootstrap3 of yesod-form
 -- yesod-form under MIT license, author is Michael Snoyman <michael@snoyman.com>
 
 module Yesod.Form.Bootstrap4
   ( renderBootstrap4
-  , BootstrapFormLayout(..)
+  , BootstrapFormLayout
+    ( BootstrapBasicForm
+    , BootstrapInlineForm
+    , BootstrapHorizontalForm
+    , bflLabelOffset
+    , bflLabelSize
+    , bflInputOffset
+    , bflInputSize
+    )
   , BootstrapGridOptions(..)
   , bfs
   , bfsFile
@@ -25,10 +33,15 @@ module Yesod.Form.Bootstrap4
   ) where
 
 import           Control.Arrow                 (second)
+import           Control.Monad                 (unless)
 import           Data.String                   (IsString (..))
 import           Data.Text                     (Text)
 import qualified Data.Text.Lazy                as TL
 import           Text.Blaze.Html.Renderer.Text
+import           Text.Read                     (Lexeme (..), Read (..),
+                                                ReadPrec, lexP, parens, pfail,
+                                                prec, readListPrecDefault,
+                                                reset, (+++))
 import           Yesod.Core
 import           Yesod.Form
 
@@ -88,14 +101,80 @@ addGO (ColMd a) other     = addGO (ColLg a) other
 addGO _     _             = error "Yesod.Form.Bootstrap.addGO: never here"
 
 -- | The layout used for the bootstrap form.
+--
+-- 'BootstrapHorizontalForm' is a record pattern synonym.
+-- Declaring its fields on a constructor of this sum type would make them partial fields.
 data BootstrapFormLayout = BootstrapBasicForm | BootstrapInlineForm |
-  BootstrapHorizontalForm
-  { bflLabelOffset :: !BootstrapGridOptions
-  , bflLabelSize   :: !BootstrapGridOptions
-  , bflInputOffset :: !BootstrapGridOptions
-  , bflInputSize   :: !BootstrapGridOptions
-  }
-  deriving (Eq, Ord, Show, Read)
+  BootstrapHorizontalForm'
+  !BootstrapGridOptions
+  !BootstrapGridOptions
+  !BootstrapGridOptions
+  !BootstrapGridOptions
+  deriving (Eq, Ord)
+
+pattern BootstrapHorizontalForm
+  :: BootstrapGridOptions
+  -> BootstrapGridOptions
+  -> BootstrapGridOptions
+  -> BootstrapGridOptions
+  -> BootstrapFormLayout
+pattern BootstrapHorizontalForm
+  { bflLabelOffset
+  , bflLabelSize
+  , bflInputOffset
+  , bflInputSize
+  } = BootstrapHorizontalForm' bflLabelOffset bflLabelSize bflInputOffset bflInputSize
+
+{-# COMPLETE BootstrapBasicForm, BootstrapInlineForm, BootstrapHorizontalForm #-}
+
+-- | Same format as the instance derived for a record constructor.
+-- Deriving would show the internal constructor instead of the pattern synonym.
+instance Show BootstrapFormLayout where
+  showsPrec _ BootstrapBasicForm = showString "BootstrapBasicForm"
+  showsPrec _ BootstrapInlineForm = showString "BootstrapInlineForm"
+  showsPrec d (BootstrapHorizontalForm labelOffset labelSize inputOffset inputSize)
+    = showParen (d >= 11)
+    $ showString "BootstrapHorizontalForm {"
+    . showField "bflLabelOffset" labelOffset . showString ", "
+    . showField "bflLabelSize" labelSize . showString ", "
+    . showField "bflInputOffset" inputOffset . showString ", "
+    . showField "bflInputSize" inputSize
+    . showChar '}'
+    where showField :: Show a => String -> a -> ShowS
+          showField name value = showString name . showString " = " . shows value
+
+-- | Same format as the instance derived for a record constructor.
+-- Deriving would read the internal constructor instead of the pattern synonym.
+instance Read BootstrapFormLayout where
+  readPrec = parens
+    $   readNullary "BootstrapBasicForm" BootstrapBasicForm
+    +++ readNullary "BootstrapInlineForm" BootstrapInlineForm
+    +++ prec 11 readHorizontal
+    where readNullary :: String -> a -> ReadPrec a
+          readNullary name value = value <$ expect (Ident name)
+          readHorizontal :: ReadPrec BootstrapFormLayout
+          readHorizontal = do
+            expect (Ident "BootstrapHorizontalForm")
+            expect (Punc "{")
+            labelOffset <- readField "bflLabelOffset"
+            expect (Punc ",")
+            labelSize <- readField "bflLabelSize"
+            expect (Punc ",")
+            inputOffset <- readField "bflInputOffset"
+            expect (Punc ",")
+            inputSize <- readField "bflInputSize"
+            expect (Punc "}")
+            return $ BootstrapHorizontalForm labelOffset labelSize inputOffset inputSize
+          readField :: Read a => String -> ReadPrec a
+          readField name = do
+            expect (Ident name)
+            expect (Punc "=")
+            reset readPrec
+          expect :: Lexeme -> ReadPrec ()
+          expect lexeme = do
+            actual <- lexP
+            unless (actual == lexeme) pfail
+  readListPrec = readListPrecDefault
 
 -- | Render the given form using Bootstrap v4 conventions.
 renderBootstrap4 :: Monad m => BootstrapFormLayout -> FormRender m a
